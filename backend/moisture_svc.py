@@ -54,7 +54,8 @@ def create_moisture_draft(body: MoistureBody, user=Depends(require_roles("assaye
 
 @router.post("/{cut_id}/lock")
 def lock_moisture(cut_id: int, user=Depends(require_roles("assayer", "admin"))):
-    """draft→locked。"""
+    """draft→locked。锁定与吨册须双写联检并对账影子：同事务内原子升正本扣湿
+    的影子交割吨草案，返回 promoted_shadows 与 official_delta。"""
     with connect() as conn:
         row = conn.execute("SELECT * FROM moisture_cuts WHERE id=?", (cut_id,)).fetchone()
         if not row:
@@ -62,11 +63,54 @@ def lock_moisture(cut_id: int, user=Depends(require_roles("assayer", "admin"))):
         if row["status"] != "draft":
             raise HTTPException(409, "仅草稿可锁定")
         now = time.time()
+        polluted_before = conn.execute(
+            "SELECT COUNT(*) c FROM settle_tonnes st JOIN moisture_cuts mc ON mc.id=st.moisture_cut_id "
+            "WHERE st.status='posted' AND mc.status!='locked'"
+        ).fetchone()["c"]
         conn.execute(
             "UPDATE moisture_cuts SET status='locked', locked_at=?, locked_by=? WHERE id=?",
             (now, user["username"], cut_id),
         )
         record_change(conn, "moisture_cuts", cut_id, "status", "draft", "locked", user["username"])
         audit(conn, user["username"], "moisture.lock", row["code"], "扣湿锁定")
+
+        shadows = conn.execute(
+            "SELECT * FROM settle_tonnes WHERE moisture_cut_id=? AND status='draft' ORDER BY id",
+            (cut_id,),
+        ).fetchall()
+        promoted: list[dict] = []
+        for sh in shadows:
+            conn.execute(
+                "UPDATE settle_tonnes SET status='posted', posted_at=?, posted_by=? WHERE id=?",
+                (now, user["username"], sh["id"]),
+            )
+            record_change(
+                conn, "settle_tonnes", sh["id"], "status", "draft", "posted", user["username"]
+            )
+            audit(
+                conn,
+                user["username"],
+                "settle.promote",
+                sh["code"],
+                f"扣湿 {row['code']} 锁定后原子升正",
+            )
+            promoted.append({"id": sh["id"], "code": sh["code"], "settle_id": sh["id"]})
+            conn.execute("UPDATE ore_lots SET status='settling' WHERE id=?", (sh["lot_id"],))
+
+        # 双写联检：影子对账或本次锁定新增污染则整笔回滚
+        residue = conn.execute(
+            "SELECT COUNT(*) c FROM settle_tonnes WHERE moisture_cut_id=? AND status='draft'",
+            (cut_id,),
+        ).fetchone()["c"]
+        polluted_after = conn.execute(
+            "SELECT COUNT(*) c FROM settle_tonnes st JOIN moisture_cuts mc ON mc.id=st.moisture_cut_id "
+            "WHERE st.status='posted' AND mc.status!='locked'"
+        ).fetchone()["c"]
+        if residue or polluted_after > polluted_before:
+            conn.rollback()
+            raise HTTPException(500, "扣湿锁定与吨册双写联检失败")
         conn.commit()
-        return row_to_dict(conn.execute("SELECT * FROM moisture_cuts WHERE id=?", (cut_id,)).fetchone())
+        out = row_to_dict(conn.execute("SELECT * FROM moisture_cuts WHERE id=?", (cut_id,)).fetchone())
+        out["promoted_shadows"] = [p["id"] for p in promoted]
+        out["official_delta"] = len(promoted)
+        return out

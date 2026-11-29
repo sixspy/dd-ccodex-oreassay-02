@@ -72,6 +72,54 @@ def create_lot(body: LotBody, user=Depends(require_roles("assayer", "admin"))):
         return get_lot(lid, user)
 
 
+@router.get("/{lot_id}/settle-readiness")
+def settle_readiness(lot_id: int, user=Depends(current_user)):
+    """交割前置联检：扣湿锁定态、正式品位证、吨册过账列。"""
+    with connect() as conn:
+        lot = conn.execute("SELECT * FROM ore_lots WHERE id=?", (lot_id,)).fetchone()
+        if not lot:
+            raise HTTPException(404, "矿批不存在")
+        lock = conn.execute(
+            "SELECT * FROM moisture_cuts WHERE lot_id=? AND status='locked' ORDER BY id DESC LIMIT 1",
+            (lot_id,),
+        ).fetchone()
+        draft_cuts = conn.execute(
+            "SELECT code FROM moisture_cuts WHERE lot_id=? AND status!='locked' ORDER BY id",
+            (lot_id,),
+        ).fetchall()
+        cert = conn.execute(
+            "SELECT gc.code FROM grade_certs gc JOIN sample_seals ss ON ss.id=gc.sample_id "
+            "WHERE ss.lot_id=? AND gc.cert_kind='official' AND gc.status='active' "
+            "ORDER BY gc.id DESC LIMIT 1",
+            (lot_id,),
+        ).fetchone()
+        posted = conn.execute(
+            "SELECT COUNT(*) c FROM settle_tonnes WHERE lot_id=? AND status='posted'", (lot_id,)
+        ).fetchone()["c"]
+        drafts = conn.execute(
+            "SELECT COUNT(*) c FROM settle_tonnes WHERE lot_id=? AND status='draft'", (lot_id,)
+        ).fetchone()["c"]
+        blocked = []
+        if not lock:
+            blocked.append("扣湿未锁定")
+        if not cert:
+            blocked.append("无非正式品位证")
+        return {
+            "lot_id": lot_id,
+            "lot_code": lot["code"],
+            "lot_status": lot["status"],
+            "moisture_locked": bool(lock),
+            "moisture_lock_code": lock["code"] if lock else None,
+            "unlocked_cut_codes": [r["code"] for r in draft_cuts],
+            "official_cert_code": cert["code"] if cert else None,
+            "settle_posted_count": posted,
+            "settle_shadow_draft_count": drafts,
+            "settle_ready": not blocked,
+            "blocked_reason": "；".join(blocked),
+            "rule": "扣湿未锁定禁止回写交割吨",
+        }
+
+
 @router.post("/{lot_id}/mark-assaying")
 def mark_assaying(lot_id: int, user=Depends(require_roles("assayer", "admin"))):
     with connect() as conn:

@@ -25,9 +25,10 @@ PRODUCT_META = {
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA busy_timeout=10000")
     return conn
 
 
@@ -121,6 +122,7 @@ CREATE TABLE IF NOT EXISTS settle_tonnes(
   dry_tonnes REAL NOT NULL DEFAULT 0,
   payable_cu_t REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'direct',
   posted_at REAL,
   posted_by TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT ''
@@ -174,6 +176,17 @@ CREATE TABLE IF NOT EXISTS change_history(
   new_value TEXT NOT NULL,
   actor TEXT NOT NULL,
   created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shift_notes(
+  id INTEGER PRIMARY KEY,
+  lot_id INTEGER NOT NULL REFERENCES ore_lots(id),
+  contention_key TEXT NOT NULL DEFAULT '',
+  reject_reason TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  signed_by TEXT NOT NULL DEFAULT '',
+  signed_at REAL,
+  sealed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions(
   token TEXT PRIMARY KEY,
@@ -415,7 +428,18 @@ def seed(conn: sqlite3.Connection) -> None:
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         seed(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """轻量迁移：旧库补 settle_tonnes.origin 列。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(settle_tonnes)").fetchall()}
+    if "origin" not in cols:
+        conn.execute(
+            "ALTER TABLE settle_tonnes ADD COLUMN origin TEXT NOT NULL DEFAULT 'direct'"
+        )
+        conn.commit()
 
 
 def row_to_dict(row: sqlite3.Row | None):

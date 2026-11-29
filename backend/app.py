@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from assays_svc import router as assays_router
 from audit_svc import router as audit_router
 from auth import router as auth_router
+from board_svc import router as board_router
 from dashboard_svc import router as dashboard_router
 from db import FRONTEND, PRODUCT_META, init_db
 from grades_svc import router as grades_router
@@ -21,6 +22,7 @@ from moisture_svc import router as moisture_router
 from rejects_svc import router as rejects_router
 from samples_svc import router as samples_router
 from settle_svc import router as settle_router
+from shift_svc import router as shift_router
 from ship_svc import router as ship_router
 from stubs_svc import router as stubs_router
 
@@ -45,7 +47,9 @@ for r in (
     assays_router,
     grades_router,
     moisture_router,
+    board_router,
     settle_router,
+    shift_router,
     rejects_router,
     ship_router,
     labs_router,

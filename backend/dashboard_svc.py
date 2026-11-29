@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from auth import current_user
 from db import PRODUCT_META, connect
 from models import H3_CANDIDATES, SKELETON
+from board_svc import board_rows
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -26,9 +27,23 @@ def dashboard(user=Depends(current_user)):
             "SELECT COUNT(*) FROM grade_certs WHERE cert_kind='official' AND status='active'"
         )
         moisture_locked = c("SELECT COUNT(*) FROM moisture_cuts WHERE status='locked'")
-        settle_posted = c("SELECT COUNT(*) FROM settle_tonnes WHERE status='posted'")
+        settle_posted = c(
+            "SELECT COUNT(*) FROM settle_tonnes st JOIN moisture_cuts mc ON mc.id=st.moisture_cut_id "
+            "WHERE st.status='posted' AND mc.status='locked'"
+        )
+        settle_shadow = c("SELECT COUNT(*) FROM settle_tonnes WHERE status='draft'")
         ship_released = c("SELECT COUNT(*) FROM ship_releases WHERE status='released'")
         pending_assay = c("SELECT COUNT(*) FROM assay_runs WHERE status='running'")
+
+        board_rows_data = board_rows(conn)
+        settle_board = {
+            "green_lot_ids": [r["lot_id"] for r in board_rows_data if r["green"]],
+            "false_green_lots": sum(1 for r in board_rows_data if r["false_green"]),
+            "unlocked_with_tonnes": sum(1 for r in board_rows_data if r["unlocked_posted_count"]),
+            "triple_signed_lots": [r["lot_id"] for r in board_rows_data if r["triple_signed"]],
+            "posted_total": c("SELECT COUNT(*) FROM settle_tonnes WHERE status='posted'"),
+            "shadow_draft_total": settle_shadow,
+        }
         return {
             "product": PRODUCT_META["name"],
             "domain": PRODUCT_META["domain"],
@@ -43,6 +58,8 @@ def dashboard(user=Depends(current_user)):
             "official_grade_certs": official_certs,
             "moisture_locked": moisture_locked,
             "settle_posted": settle_posted,
+            "settle_shadow_drafts": settle_shadow,
+            "settle_board": settle_board,
             "ship_released": ship_released,
             "assay_running": pending_assay,
             "open_rejects": c("SELECT COUNT(*) FROM reject_reasays WHERE status='open'"),

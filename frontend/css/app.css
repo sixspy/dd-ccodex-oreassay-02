@@ -246,6 +246,13 @@ body {
 .view-lots .data-table td:nth-child(4),
 .view-settle .data-table td:nth-child(3),
 .view-settle .data-table td:nth-child(4) { font-variant-numeric: tabular-nums; }
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 0.7rem;
+  margin-bottom: 0.6rem;
+}
+.form-grid .field { margin-bottom: 0; }
 .view-samples .data-table td:nth-child(4) { font-weight: 600; }
 .view-grades .data-table td:nth-child(3) { text-transform: lowercase; }
 .view-moisture .data-table td:nth-child(3)::after { content: "%"; margin-left: 1px; color: var(--slate-dim); }

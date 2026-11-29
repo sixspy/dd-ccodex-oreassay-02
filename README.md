@@ -60,7 +60,7 @@ docker compose up -d --build
 
 ## 后端模块
 
-`auth`, `db`, `models`, `locks`, `policies`, `mine_svc`, `lots_svc`, `samples_svc`, `assays_svc`, `grades_svc`, `moisture_svc`, `settle_svc`, `rejects_svc`, `ship_svc`, `labs_svc`, `dashboard_svc`, `history_svc`, `audit_svc`, `stubs_svc`
+`auth`, `db`, `models`, `locks`, `policies`, `mine_svc`, `lots_svc`, `samples_svc`, `assays_svc`, `grades_svc`, `moisture_svc`, `settle_svc`, `board_svc`, `shift_svc`, `rejects_svc`, `ship_svc`, `labs_svc`, `dashboard_svc`, `history_svc`, `audit_svc`, `stubs_svc`
 
 ## 前端视图
 
@@ -68,7 +68,19 @@ docker compose up -d --build
 
 ## 主表
 
-mines, ore_lots, sample_seals, assay_runs, grade_certs, moisture_cuts, settle_tonnes, reject_reasays, ship_releases, lab_benches, audit_logs, lock_events, change_history
+mines, ore_lots, sample_seals, assay_runs, grade_certs, moisture_cuts, settle_tonnes, reject_reasays, ship_releases, lab_benches, audit_logs, lock_events, change_history, shift_notes
+
+## 扣湿交割护栏（oreassay-02）
+
+主链路：**扣湿未锁定禁止回写交割吨**。正确性口径冠名「扣湿交割正确性口径」，甲/乙两路不得混用。
+
+- 甲路径：`POST /api/settle/post`，指定扣湿单未 `locked` → `409` 整笔拒写，正式吨册零增，并写 `settle.reject` 审计（扣湿号 + `dry_tonnes`/`payable_cu_t` 对照）。
+- 乙路径：`POST /api/settle/shadow` 只落 `draft` 影子交割吨（`official_delta=0`），扣湿 `POST /api/moisture/{id}/lock` 时在同一事务内原子升正并返回 `promoted_shadows`/`official_delta`。
+- 同窗联检：`GET /api/settle/board`（旁路假绿专用服务），未锁扣湿却有已过账吨列 → `false_green=true`，三联签（扣湿锁定人/时间、吨册过账人/时间、审计留痕）齐备才判 `green`。
+- 并发争用占位键：`扣湿交割互斥`（`lock_events`）。取不到者只登记 `contend` 争用痕，不写正式占成。
+- 矿批前置联检：`GET /api/lots/{id}/settle-readiness`；拒写对照：`GET /api/audit/settle-rejections`。
+- 交班说明册：`/api/shift-notes` 只收争用键与拒因，司磅长签字后禁改口。
+- 对打压测：`PYTHONPATH=backend python scripts/duel_moist_settle_post.py`（单成单败，退出码 0 为守门通过）。
 
 ## 空桩（501）
 
